@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const HELP: &str = "Usage: sidepixel start [LAN_IP] [--text] [--view-only]\n       sidepixel status | stop | display | stream LAN_IP [--text]";
+const HELP: &str = "Usage: sidepixel start [LAN_IP] [--text] [--view-only] [--fps 30|60]\n       sidepixel status | stop | display | stream LAN_IP [--text]";
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 fn local_ip() -> io::Result<Ipv4Addr> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
@@ -56,8 +56,17 @@ fn execute(display: &Hyprland) -> io::Result<()> {
             let mut ip = None;
             let mut text = false;
             let mut view_only = command == "stream";
-            for arg in &args[1..] {
+            let mut fps = 60;
+            let mut options = args[1..].iter();
+            while let Some(arg) = options.next() {
                 match arg.as_str() {
+                    "--fps" => {
+                        fps = match options.next().map(String::as_str) {
+                            Some("30") => 30,
+                            Some("60") => 60,
+                            _ => return Err(invalid()),
+                        }
+                    }
                     "--text" => text = true,
                     "--view-only" => view_only = true,
                     value if ip.is_none() => {
@@ -86,7 +95,12 @@ fn execute(display: &Hyprland) -> io::Result<()> {
                 set_active(display, true)?;
             }
             let result = (|| {
-                println!("Sidepixel on {ip}. Press Ctrl+C to end this session.");
+                let mode = if fps == 60 {
+                    "native capture, 60 fps target"
+                } else {
+                    "constant 30 fps"
+                };
+                println!("Sidepixel on {ip} ({mode}). Press Ctrl+C to end this session.");
                 let controls = if view_only {
                     None
                 } else {
@@ -109,7 +123,7 @@ fn execute(display: &Hyprland) -> io::Result<()> {
                         }
                         None => Ok(()),
                     },
-                    |out| display.capture(|source| sidepixel_stream::send_avc(source, out)),
+                    |out| display.capture(fps, |source| sidepixel_stream::send_avc(source, out)),
                 )
             })();
             let stopped = !marker.exists();

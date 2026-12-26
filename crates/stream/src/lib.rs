@@ -11,7 +11,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -24,7 +24,7 @@ pub fn serve(
     interactive: bool,
     cancelled: impl Fn() -> bool,
     mut input: impl FnMut(Input) -> io::Result<()>,
-    capture: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    mut capture: impl FnMut(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<()> {
     if ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
         return Err(io::Error::other("Specify a local interface address"));
@@ -47,7 +47,7 @@ pub fn serve(
         .fill(&mut secret)
         .map_err(|_| io::Error::other("No secure randomness"))?;
     let token = hex(&secret);
-    let version = if interactive { "SP2" } else { "SP1" };
+    let version = if interactive { "SP4" } else { "SP3" };
     let payload = format!(
         "{version} {ip} {} {pin} {token}",
         listener.local_addr()?.port()
@@ -63,9 +63,13 @@ pub fn serve(
             .light_color(Dense1x2::Dark)
             .build()
     );
+    // The QR credential is retired after pairing. Only the paired phone
+    // knows the random resume credential sent over the pinned TLS channel.
+    let mut credential: [u8; 32] = token.as_bytes().try_into().unwrap();
+    let mut deadline = None;
     listener.set_nonblocking(true)?;
     loop {
-        if cancelled() {
+        if cancelled() || deadline.is_some_and(|end| Instant::now() >= end) {
             return Ok(());
         }
         let (socket, _) = match listener.accept() {
@@ -76,27 +80,51 @@ pub fn serve(
             other => other?,
         };
         socket.set_nonblocking(false)?;
-        match authenticate(socket, config.clone(), token.as_bytes()) {
-            Ok(channel) => {
-                drop(listener);
-                println!("Phone paired. Starting capture.");
+        match authenticate(socket, config.clone(), &credential) {
+            Ok(mut channel) => {
+                if let Some(end) = deadline {
+                    if Instant::now() >= end {
+                        return Ok(());
+                    }
+                    println!("Phone reconnected.");
+                } else {
+                    channel.read_exact(&mut credential)?;
+                    println!("Phone paired. Starting capture.");
+                }
+                let mut held = false;
                 let mut duplex = Duplex {
                     channel,
                     decoder: control::Decoder::default(),
-                    input: &mut input,
+                    input: &mut |event| {
+                        if let Input::Button(down) = event {
+                            held = down;
+                        }
+                        input(event)
+                    },
                     cancelled: &cancelled,
                 };
-                return match capture(&mut duplex) {
+                let result = capture(&mut duplex);
+                drop(duplex);
+                if held {
+                    input(Input::Button(false))?;
+                }
+                match result {
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => return Ok(()),
                     Err(e)
                         if matches!(
                             e.kind(),
-                            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-                        ) =>
+                            io::ErrorKind::BrokenPipe
+                                | io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::WouldBlock
+                        ) && !cancelled() =>
                     {
-                        Ok(())
+                        deadline = Some(Instant::now() + Duration::from_secs(20));
+                        println!("Connection lost. Waiting up to 20 seconds for the paired phone.");
                     }
-                    other => other,
-                };
+                    _ if cancelled() => return Ok(()),
+                    other => return other,
+                }
             }
             Err(e) => eprintln!("Pairing failed: {e}"),
         }
@@ -191,6 +219,7 @@ impl Write for Duplex<'_> {
         stream.sock.set_nonblocking(true)?;
         while used < buf.len() {
             match stream.read(&mut buf[used..]).map_err(network_error) {
+                Ok(0) if used > 0 => break,
                 Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
                 Ok(n) => used += n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,

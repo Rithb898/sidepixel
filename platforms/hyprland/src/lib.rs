@@ -56,7 +56,11 @@ impl Display for Hyprland {
 
 impl sidepixel_display::VideoSource for Hyprland {
     /// Capture only our named output. Reap the recorder even on network errors.
-    fn capture(&self, consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>) -> io::Result<()> {
+    fn capture(
+        &self,
+        fps: u8,
+        consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>,
+    ) -> io::Result<()> {
         use std::process::Stdio;
         if !self.is_active()? {
             return Err(io::Error::other("Start the virtual display first"));
@@ -66,8 +70,10 @@ impl sidepixel_display::VideoSource for Hyprland {
                 "-o",
                 OUTPUT,
                 "-D",
-                "-r",
-                "30",
+                // At native refresh, use capture timestamps. Forcing a constant
+                // rate duplicates stale frames when the compositor is busy.
+                if fps == 60 { "-B" } else { "-r" },
+                &fps.to_string(),
                 "-c",
                 "h264_vaapi",
                 "-d",
@@ -75,7 +81,7 @@ impl sidepixel_display::VideoSource for Hyprland {
                 "-p",
                 "bf=0",
                 "-p",
-                "g=30",
+                &format!("g={fps}"),
                 "-p",
                 "aud=1",
                 "-p",

@@ -1,5 +1,9 @@
 package dev.sidepixel
 
+import android.media.MediaCodecInfo
+import android.os.Build
+import android.util.Log
+import kotlin.concurrent.thread
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.view.Surface
@@ -24,7 +28,9 @@ internal fun parameters(frame: ByteArray): Map<Int, ByteBuffer> {
 
 internal class AvcPlayer(private val surface: Surface) : AutoCloseable {
     private val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    private val info = MediaCodec.BufferInfo()
+    @Volatile private var running = false
+    private var output: Thread? = null
+    @Volatile private var outputError: Exception? = null
     private var started = false
 
     private fun start(frame: ByteArray) {
@@ -33,32 +39,62 @@ internal class AvcPlayer(private val surface: Surface) : AutoCloseable {
         format.setByteBuffer("csd-0", config.getValue(7))
         format.setByteBuffer("csd-1", config.getValue(8))
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4_194_304)
+        val lowLatency = Build.VERSION.SDK_INT >= 30 &&
+            codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+        if (Build.VERSION.SDK_INT >= 30 && lowLatency) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+        Log.i("SidepixelVideo", "Decoder ${codec.name}, low latency mode $lowLatency")
         codec.configure(format, surface, null, 0)
         codec.start()
         started = true
+        running = true
+        // Render as soon as the decoder releases a frame, even while the
+        // receiver is waiting for the next network packet.
+        output = thread(name = "sidepixel-render") {
+            val info = MediaCodec.BufferInfo()
+            var startNs = System.nanoTime()
+            var frames = 0
+            var totalNs = 0L
+            try {
+                while (running) {
+                    val index = codec.dequeueOutputBuffer(info, 10_000)
+                    if (index < 0) continue
+                    val now = System.nanoTime()
+                    totalNs += now - info.presentationTimeUs * 1000
+                    frames++
+                    codec.releaseOutputBuffer(index, true)
+                    val elapsed = now - startNs
+                    if (elapsed >= 5_000_000_000L) {
+                        val fps = frames * 1_000_000_000.0 / elapsed
+                        val meanMs = totalNs / frames / 1_000_000.0
+                        Log.i("SidepixelVideo", "Decoded %.1f fps, decoder queue to output %.1f ms".format(fps, meanMs))
+                        frames = 0
+                        totalNs = 0
+                        startNs = now
+                    }
+                }
+            } catch (e: Exception) {
+                outputError = e
+            }
+        }
     }
 
     fun play(frame: ByteArray) {
         if (!started) start(frame)
         while (surface.isValid) {
-            drain()
+            outputError?.let { throw it }
             val index = codec.dequeueInputBuffer(10_000)
             if (index < 0) continue
             codec.getInputBuffer(index)!!.put(frame)
             codec.queueInputBuffer(index, 0, frame.size, System.nanoTime() / 1000, 0)
-            drain()
             return
         }
         error("Display closed")
     }
 
-    private fun drain() {
-        while (true) {
-            val index = codec.dequeueOutputBuffer(info, 0)
-            if (index == MediaCodec.INFO_TRY_AGAIN_LATER) return
-            if (index >= 0) codec.releaseOutputBuffer(index, true)
-        }
+    override fun close() {
+        running = false
+        output?.join()
+        codec.release()
     }
-
-    override fun close() = codec.release()
 }

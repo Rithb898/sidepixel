@@ -14,7 +14,13 @@ impl Decoder {
         let mut pos = 0;
         while self.0.len() - pos >= 2 {
             let size = u16::from_be_bytes([self.0[pos], self.0[pos + 1]]) as usize;
-            if !(1..=4097).contains(&size) {
+            if size == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Phone ended session",
+                ));
+            }
+            if size > 4097 {
                 return Err(invalid());
             }
             if self.0.len() - pos < size + 2 {
@@ -87,6 +93,15 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn fragmented_end_stops_before_subsequent_input() {
+        let mut decoder = Decoder::default();
+        let mut unexpected = |_| panic!("no input after session end");
+        decoder.feed(&[0], &mut unexpected).unwrap();
+        let error = decoder.feed(&[0, 0, 1, 3], &mut unexpected).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
     #[test]
     fn rejects_unknown_keys_and_oversized_frames() {
         assert!(parse(&[8, 90]).is_err());

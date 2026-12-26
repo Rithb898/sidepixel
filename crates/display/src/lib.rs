@@ -9,7 +9,11 @@ pub trait Display {
 
 /// A desktop that can supply an Annex B H.264 stream with access unit delimiters.
 pub trait VideoSource: Display {
-    fn capture(&self, consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>) -> io::Result<()>;
+    fn capture(
+        &self,
+        fps: u8,
+        consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>,
+    ) -> io::Result<()>;
 }
 
 /// Repeated requests leave an already configured desktop untouched.

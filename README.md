@@ -9,7 +9,7 @@ Kotlin app shows that screen in landscape. You can use touch or trackpad mode to
 Use a trusted LAN where the phone can reach the computer. The desktop needs
 Rust, CMake, a C compiler, Hyprland, `hyprctl`, `wtype` for typing, and `wf-recorder` (tested with
 0.6.0). Capture uses H.264 VA-API on `/dev/dri/renderD128` with a 1080p
-virtual display and a 30 fps target. There is no software fallback yet.
+virtual display and a 60 Hz source. There is no software fallback yet.
 
 1. Build and install the Android app (Android 8 or newer). Use Android Studio
    or run the following with a full JDK 17 or 21 and Android SDK 36 installed.
@@ -36,7 +36,21 @@ virtual display and a 30 fps target. There is no software fallback yet.
 
 **Input is enabled by default.** Anyone who pairs can move your desktop
 pointer across monitors and type into the focused window. For video only,
-use `sidepixel start --view-only`. Older Android builds require this option.
+use `sidepixel start --view-only`. Update both the CLI and the Android app
+to use the new pairing codes. The updated app still accepts older desktop codes.
+
+### Performance and reconnection
+
+The default `--fps 60` mode follows the capture timestamps of the 60 Hz
+virtual monitor. Actual frame rate depends on compositor load, the encoder
+and the network. Use `sidepixel start --fps 30` for constant 30 fps output.
+That mode may repeat frames when capture falls behind.
+
+Keep the app open during a brief network interruption. The desktop waits
+up to 20 seconds for the paired phone and releases any held mouse button.
+The app reconnects automatically and discards queued input from the previous
+connection. Android Back ends the session. After a timeout or desktop restart,
+run `sidepixel start` again and scan a fresh code.
 
 ### Phone controls
 
@@ -76,13 +90,16 @@ New desktop backends implement `Display` and `VideoSource`. The latter supplies
 Annex B H.264 with access unit delimiters and initial SPS/PPS. The CLI selects
 the backend. Platform types stay out of the network protocol.
 
-The pairing code (SP2 for control, SP1 for video only) contains an IPv4 address, port, SHA-256 fingerprint of a fresh
+The pairing code (SP4 for control, SP3 for video only) contains an IPv4 address, port, SHA-256 fingerprint of a fresh
 TLS certificate, and a random 128-bit token. The receiver verifies the
-certificate before sending the 32 ASCII hex token bytes. Capture starts
-after authentication. Each frame has a four-byte big-endian length followed
-by one AVC access unit (up to 4 MiB). SP2 input
+certificate before sending the 32 ASCII hex token bytes followed by a
+random 32-byte resume credential. The desktop retires the QR token on
+pairing. A reconnect uses only the resume credential over the same pinned
+TLS identity. Both sides keep the credential in memory for this session. Each frame has a four-byte big-endian length followed
+by one AVC access unit (up to 4 MiB). SP4 input
 packets travel back over the same TLS connection with a two-byte big-endian
-length, an opcode and up to 4096 payload bytes. Audio is pending.
+length, an opcode and up to 4096 payload bytes. A zero-length message
+ends either session type without a reconnect window. Audio is pending.
 
 ## Checks
 

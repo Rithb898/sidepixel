@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener {
                 val input = EditText(this@MainActivity).apply {
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    hint = "SP2 …"
+                    hint = "SP4 …"
                     imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
                         android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 }
@@ -114,18 +114,43 @@ class MainActivity : ComponentActivity() {
         screen.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 thread(name = "sidepixel-video") {
-                    var first = true
+                    var enabled = false
+                    var lostAt = 0L
                     try {
-                        AvcPlayer(holder.surface).use { player ->
-                            session.receive {
-                                player.play(it)
-                                if (first) {
-                                    first = false
-                                    runOnUiThread {
-                                        progress.visibility = View.GONE
-                                        if (current === session && session.interactive) controls.enable()
+                        while (!session.closed && holder.surface.isValid) {
+                            var first = true
+                            try {
+                                AvcPlayer(holder.surface).use { player ->
+                                    session.receive {
+                                        player.play(it)
+                                        if (first) {
+                                            first = false
+                                            lostAt = 0L
+                                            runOnUiThread {
+                                                if (current === session) {
+                                                    progress.visibility = View.GONE
+                                                    if (!enabled && session.interactive) {
+                                                        controls.enable()
+                                                        enabled = true
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
+                            } catch (e: java.io.IOException) {
+                                if (session.closed) break
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (lostAt == 0L) lostAt = now
+                                if (!session.resumable || e is javax.net.ssl.SSLHandshakeException ||
+                                    now - lostAt >= 20_000) throw e
+                                runOnUiThread {
+                                    if (current === session) {
+                                        controls.close()
+                                        progress.visibility = View.VISIBLE
+                                    }
+                                }
+                                Thread.sleep(650)
                             }
                         }
                     } catch (e: Exception) {
