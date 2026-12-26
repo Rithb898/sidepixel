@@ -114,7 +114,7 @@ fn execute(display: &Hyprland) -> io::Result<()> {
                 let mode = if fps == 60 {
                     "native capture, 60 fps target"
                 } else {
-                    "constant 30 fps"
+                    "low latency, 30 fps target"
                 };
                 println!("Sidepixel on {ip} ({mode}). Press Ctrl+C to end this session.");
                 let controls = if view_only {

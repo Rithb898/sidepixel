@@ -80,15 +80,20 @@ impl sidepixel_display::VideoSource for Hyprland {
         if !self.is_active()? {
             return Err(io::Error::other("Start the virtual display first"));
         }
-        let mut child = Command::new("wf-recorder")
+        let mut recorder = Command::new("wf-recorder");
+        recorder.args(["-o", OUTPUT, "-D", "-B", &fps.to_string()]);
+        if fps == 30 {
+            // Select on arrival instead of buffering a future frame to resample.
+            // Allow a little timestamp jitter on the 60 Hz virtual display.
+            recorder.args([
+                "-F",
+                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.030)',scale_vaapi=format=nv12:out_range=full",
+                "-p",
+                "qp=26",
+            ]);
+        }
+        let mut child = recorder
             .args([
-                "-o",
-                OUTPUT,
-                "-D",
-                // At native refresh, use capture timestamps. Forcing a constant
-                // rate duplicates stale frames when the compositor is busy.
-                if fps == 60 { "-B" } else { "-r" },
-                &fps.to_string(),
                 "-c",
                 "h264_vaapi",
                 "-d",
@@ -96,7 +101,7 @@ impl sidepixel_display::VideoSource for Hyprland {
                 "-p",
                 "bf=0",
                 "-p",
-                &format!("g={fps}"),
+                if fps == 30 { "g=90" } else { "g=60" },
                 "-p",
                 "aud=1",
                 "-p",

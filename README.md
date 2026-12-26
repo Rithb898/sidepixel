@@ -41,8 +41,10 @@ to use the new pairing codes. The updated app still accepts older desktop codes.
 
 ### Performance and reconnection
 
-The default is constant 30 fps video. This can repeat frames when capture
-falls behind. It does not cap compositor capture requests. For native
+The default targets 30 fps at 1080p. It selects frames as they arrive and
+uses stronger compression and fewer keyframes to reduce Wi-Fi traffic.
+Android 10+ requests low-latency Wi-Fi while streaming, which can use more
+battery. For native
 capture timestamps use `sidepixel start --fps 60`. Actual frame rate depends
 on compositor load, the encoder and the network.
 

@@ -1,6 +1,7 @@
 package dev.sidepixel
 
 import android.app.AlertDialog
+import android.net.wifi.WifiManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -116,6 +117,7 @@ class MainActivity : ComponentActivity() {
                 thread(name = "sidepixel-video") {
                     var enabled = false
                     var lostAt = 0L
+                    val wifi = acquireStreamingWifi()
                     try {
                         while (!session.closed && holder.surface.isValid) {
                             var first = true
@@ -158,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             if (current === session) home("Stream ended. Start a new stream and scan again.")
                         }
                     } finally {
+                        runCatching { wifi?.release() }
                         session.close()
                     }
                 }
@@ -166,6 +169,15 @@ class MainActivity : ComponentActivity() {
             override fun surfaceDestroyed(holder: SurfaceHolder) = session.close()
         })
         setContentView(root)
+    }
+
+    private fun acquireStreamingWifi(): WifiManager.WifiLock? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        return runCatching {
+            applicationContext.getSystemService(WifiManager::class.java)
+                ?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "Sidepixel:stream")
+                ?.apply { acquire() }
+        }.getOrNull()
     }
 
     override fun onStop() {
