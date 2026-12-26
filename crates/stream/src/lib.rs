@@ -163,23 +163,34 @@ struct Duplex<'a> {
     input: &'a mut dyn FnMut(Input) -> io::Result<()>,
     cancelled: &'a dyn Fn() -> bool,
 }
+// Android may close the socket without a TLS close_notify on Back. Treat
+// this as a disconnect only during streaming, never during authentication
+// or when the capture process itself returns EOF.
+fn network_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        io::ErrorKind::ConnectionReset.into()
+    } else {
+        error
+    }
+}
+
 impl Write for Duplex<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.channel.write(bytes)
+        self.channel.write(bytes).map_err(network_error)
     }
     fn flush(&mut self) -> io::Result<()> {
         if (self.cancelled)() {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         let stream = &mut self.channel;
-        stream.flush()?;
+        stream.flush().map_err(network_error)?;
         // One touch sequence can produce several TLS records per video frame.
         // Drain the current burst without waiting for more input.
         let mut buf = [0u8; 8192];
         let mut used = 0;
         stream.sock.set_nonblocking(true)?;
         while used < buf.len() {
-            match stream.read(&mut buf[used..]) {
+            match stream.read(&mut buf[used..]).map_err(network_error) {
                 Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
                 Ok(n) => used += n,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,

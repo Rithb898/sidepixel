@@ -21,6 +21,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
+    private var remote: RemoteControls? = null
     private var current: Session? = null
     private val scanner = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { connect(it) }
@@ -38,6 +39,8 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun home(message: String = "Scan the code on your desktop to extend your screen.") {
+        remote?.close()
+        remote = null
         current?.close()
         current = null
         back.isEnabled = false
@@ -71,11 +74,16 @@ class MainActivity : ComponentActivity() {
             setOnClickListener {
                 val input = EditText(this@MainActivity).apply {
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    hint = "SP1 …"
+                    hint = "SP2 …"
+                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
+                        android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 }
-                AlertDialog.Builder(this@MainActivity).setTitle("Desktop pairing text")
+                val pairing = AlertDialog.Builder(this@MainActivity).setTitle("Desktop pairing text")
                     .setView(input).setNegativeButton("Cancel", null)
                     .setPositiveButton("Connect") { _, _ -> connect(input.text.toString().trim()) }.show()
+                input.setOnEditorActionListener { _, _, _ ->
+                    pairing.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                }
             }
         }
         setContentView(panel)
@@ -102,6 +110,7 @@ class MainActivity : ComponentActivity() {
         val progress = ProgressBar(this)
         root.addView(progress, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
         val controls = RemoteControls(this, root, screen, session::send)
+        remote = controls
         screen.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 thread(name = "sidepixel-video") {
@@ -114,7 +123,7 @@ class MainActivity : ComponentActivity() {
                                     first = false
                                     runOnUiThread {
                                         progress.visibility = View.GONE
-                                        if (session.interactive) controls.enable()
+                                        if (current === session && session.interactive) controls.enable()
                                     }
                                 }
                             }

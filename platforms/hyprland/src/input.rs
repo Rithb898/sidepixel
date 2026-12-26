@@ -130,7 +130,7 @@ impl Drop for Controls {
 
 fn type_text(text: &str) -> io::Result<()> {
     let mut child = Command::new("wtype")
-        .args(["-d", "0", "-"])
+        .arg("-")
         .stdin(Stdio::piped())
         .spawn()?;
     let written = child.stdin.take().unwrap().write_all(text.as_bytes());

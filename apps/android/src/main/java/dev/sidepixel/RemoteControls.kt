@@ -140,10 +140,20 @@ internal class RemoteControls(
         return true
     }
 
+    private var keyboardDialog: AlertDialog? = null
+
+    fun close() {
+        release()
+        keyboardDialog?.dismiss()
+        keyboardDialog = null
+    }
+
     private fun keyboard() {
         val panel = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val text = EditText(activity).apply {
             hint = "Type or paste text"
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             filters = arrayOf(android.text.InputFilter.LengthFilter(1024))
             setOnEditorActionListener { _, _, _ ->
@@ -174,6 +184,8 @@ internal class RemoteControls(
             .setPositiveButton("Send") { _, _ ->
                 if (text.length() > 0) send(Packet.text(text.text.toString()))
             }.create()
+        keyboardDialog = dialog
+        dialog.setOnDismissListener { keyboardDialog = null }
         text.requestFocus()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dialog.show()

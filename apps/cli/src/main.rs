@@ -101,7 +101,12 @@ fn execute(display: &Hyprland) -> io::Result<()> {
                     !view_only,
                     || INTERRUPTED.load(Ordering::Relaxed) || !marker.exists(),
                     |event| match &controls {
-                        Some(c) => c.apply(event),
+                        Some(c) => {
+                            if let Err(error) = c.apply(event) {
+                                eprintln!("Could not deliver input: {error}");
+                            }
+                            Ok(())
+                        }
                         None => Ok(()),
                     },
                     |out| display.capture(|source| sidepixel_stream::send_avc(source, out)),
