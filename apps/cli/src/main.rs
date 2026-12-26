@@ -45,10 +45,26 @@ fn execute(display: &Hyprland) -> io::Result<()> {
         ),
         "display" => set_active(display, true)?,
         "stop" => {
-            let marker = runtime()?.join("sidepixel.running");
-            match std::fs::remove_file(marker) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+            // Never detach an output while the session still has a recorder.
+            let dir = runtime()?;
+            let lock = File::create(dir.join("sidepixel.lock"))?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            loop {
+                match lock.try_lock() {
+                    Ok(()) => break,
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e),
+                    Err(std::fs::TryLockError::WouldBlock) => {}
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(io::Error::other(
+                        "Session still shutting down, leaving display attached",
+                    ));
+                }
+                match std::fs::remove_file(dir.join("sidepixel.running")) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
             set_active(display, false)?;
         }
@@ -56,7 +72,7 @@ fn execute(display: &Hyprland) -> io::Result<()> {
             let mut ip = None;
             let mut text = false;
             let mut view_only = command == "stream";
-            let mut fps = 60;
+            let mut fps = 30;
             let mut options = args[1..].iter();
             while let Some(arg) = options.next() {
                 match arg.as_str() {

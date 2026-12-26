@@ -155,7 +155,14 @@ pub fn send_avc(mut source: impl Read, out: &mut dyn Write) -> io::Result<()> {
     let mut buf = [0; 16384];
     let mut frame = Vec::new();
     loop {
-        let n = source.read(&mut buf)?;
+        let n = match source.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                out.flush()?;
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => other?,
+        };
         if n == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

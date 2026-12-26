@@ -594,6 +594,7 @@ version = "0.1.0"
 name = "sidepixel-hyprland"
 version = "0.1.0"
 dependencies = [
+ "nix",
  "serde",
  "serde_json",
  "sidepixel-display",

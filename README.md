@@ -41,10 +41,10 @@ to use the new pairing codes. The updated app still accepts older desktop codes.
 
 ### Performance and reconnection
 
-The default `--fps 60` mode follows the capture timestamps of the 60 Hz
-virtual monitor. Actual frame rate depends on compositor load, the encoder
-and the network. Use `sidepixel start --fps 30` for constant 30 fps output.
-That mode may repeat frames when capture falls behind.
+The default is constant 30 fps video. This can repeat frames when capture
+falls behind. It does not cap compositor capture requests. For native
+capture timestamps use `sidepixel start --fps 60`. Actual frame rate depends
+on compositor load, the encoder and the network.
 
 Keep the app open during a brief network interruption. The desktop waits
 up to 20 seconds for the paired phone and releases any held mouse button.

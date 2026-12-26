@@ -1,8 +1,23 @@
 //! All Hyprland process calls and wire formats stay here.
 mod input;
 pub use input::Controls;
+use nix::poll::{PollFd, PollFlags, poll};
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
 use sidepixel_display::Display;
-use std::{io, process::Command};
+use std::{io, os::fd::AsFd, os::unix::process::CommandExt, process::Command};
+
+// Let the transport check cancellation even if the compositor stalls.
+struct CapturePipe(std::process::ChildStdout);
+impl io::Read for CapturePipe {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut fds = [PollFd::new(self.0.as_fd(), PollFlags::POLLIN)];
+        if poll(&mut fds, 100u16)? == 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.0.read(buf)
+    }
+}
 
 const OUTPUT: &str = "SIDEPIXEL-1";
 pub struct Hyprland;
@@ -91,12 +106,27 @@ impl sidepixel_display::VideoSource for Hyprland {
                 "-f",
                 "pipe:1",
             ])
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| io::Error::new(e.kind(), format!("Cannot start wf-recorder: {e}")))?;
-        let result = consume(&mut child.stdout.take().unwrap());
-        let _ = child.kill();
+        let mut pipe = CapturePipe(child.stdout.take().unwrap());
+        let result = consume(&mut pipe);
+        // Give wf-recorder a chance to release its Wayland and VA-API buffers.
+        let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGINT);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let mut discard = [0; 16384];
+        while child.try_wait()?.is_none() {
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                break;
+            }
+            match io::Read::read(&mut pipe, &mut discard) {
+                Ok(0) | Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                _ => {}
+            }
+        }
         child.wait()?;
         result
     }
