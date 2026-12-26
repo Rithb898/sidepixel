@@ -1,0 +1,8 @@
+[package]
+name = "sidepixel"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+sidepixel-display.workspace = true
+sidepixel-hyprland.workspace = true
