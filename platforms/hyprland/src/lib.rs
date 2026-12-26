@@ -7,12 +7,12 @@ use nix::unistd::Pid;
 use sidepixel_display::{AvcSource, Display};
 use std::{io, os::fd::AsFd, os::unix::process::CommandExt, process::Command};
 
-// Let the transport check cancellation even if the compositor stalls.
+// Service touch and keyboard events between frames, even during capture stalls.
 struct CapturePipe(std::process::ChildStdout);
 impl io::Read for CapturePipe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut fds = [PollFd::new(self.0.as_fd(), PollFlags::POLLIN)];
-        if poll(&mut fds, 100u16)? == 0 {
+        if poll(&mut fds, 5u16)? == 0 {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         self.0.read(buf)

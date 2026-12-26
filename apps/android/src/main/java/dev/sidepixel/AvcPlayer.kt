@@ -54,20 +54,31 @@ internal class AvcPlayer(private val surface: Surface) : AutoCloseable {
             val info = MediaCodec.BufferInfo()
             var startNs = System.nanoTime()
             var frames = 0
+            var skipped = 0
             var totalNs = 0L
             try {
                 while (running) {
-                    val index = codec.dequeueOutputBuffer(info, 10_000)
+                    var index = codec.dequeueOutputBuffer(info, 10_000)
                     if (index < 0) continue
-                    val now = System.nanoTime()
-                    totalNs += now - info.presentationTimeUs * 1000
-                    frames++
+                    // Keep decoding every reference frame. After a Wi-Fi burst,
+                    // only post the newest ready picture to the display.
+                    while (true) {
+                        totalNs += System.nanoTime() - info.presentationTimeUs * 1000
+                        frames++
+                        val next = codec.dequeueOutputBuffer(info, 0)
+                        if (next < 0) break
+                        codec.releaseOutputBuffer(index, false)
+                        skipped++
+                        index = next
+                    }
                     codec.releaseOutputBuffer(index, true)
+                    val now = System.nanoTime()
                     val elapsed = now - startNs
                     if (elapsed >= 5_000_000_000L) {
                         val fps = frames * 1_000_000_000.0 / elapsed
                         val meanMs = totalNs / frames / 1_000_000.0
-                        Log.i("SidepixelVideo", "Decoded %.1f fps, decoder queue to output %.1f ms".format(fps, meanMs))
+                        Log.i("SidepixelVideo", "Decoded %.1f fps, decoder queue to output %.1f ms, skipped $skipped stale frames".format(fps, meanMs))
+                        skipped = 0
                         frames = 0
                         totalNs = 0
                         startNs = now
