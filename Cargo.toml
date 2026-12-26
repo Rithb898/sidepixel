@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/cli", "crates/display", "platforms/hyprland"]
+members = ["apps/cli", "crates/display", "crates/stream", "platforms/hyprland"]
 default-members = ["apps/cli"]
 
 [workspace.dependencies]

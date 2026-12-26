@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 sidepixel-display.workspace = true
 sidepixel-hyprland.workspace = true
+sidepixel-stream = { path = "../../crates/stream" }

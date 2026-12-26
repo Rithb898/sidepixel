@@ -1,0 +1,150 @@
+//! One authenticated receiver per ephemeral TLS identity.
+use qrcode::{QrCode, render::unicode::Dense1x2};
+use ring::{
+    digest,
+    rand::{SecureRandom, SystemRandom},
+};
+use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+use std::{
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::Arc,
+    time::Duration,
+};
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn serve(
+    ip: Ipv4Addr,
+    show_text: bool,
+    capture: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    if ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
+        return Err(io::Error::other("Specify a local interface address"));
+    }
+    let listener = TcpListener::bind((ip, 0))?;
+    let identity = rcgen::generate_simple_self_signed(vec!["sidepixel.local".into()])
+        .map_err(io::Error::other)?;
+    let pin = hex(digest::digest(&digest::SHA256, identity.cert.der()).as_ref());
+    let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+    let config = Arc::new(
+        ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
+            .with_no_client_auth()
+            .with_single_cert(vec![identity.cert.der().clone()], key.into())
+            .map_err(io::Error::other)?,
+    );
+    let mut secret = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut secret)
+        .map_err(|_| io::Error::other("No secure randomness"))?;
+    let token = hex(&secret);
+    let payload = format!("SP1 {ip} {} {pin} {token}", listener.local_addr()?.port());
+    if show_text {
+        println!("{payload}");
+    }
+    let qr = QrCode::new(payload).map_err(|_| io::Error::other("QR encoding failed"))?;
+    println!(
+        "Scan in Sidepixel. Keep this single-use code private.\n{}",
+        qr.render::<Dense1x2>()
+            .dark_color(Dense1x2::Light)
+            .light_color(Dense1x2::Dark)
+            .build()
+    );
+    loop {
+        let (socket, _) = listener.accept()?;
+        match authenticate(socket, config.clone(), token.as_bytes()) {
+            Ok(mut channel) => {
+                drop(listener);
+                println!("Phone paired. Starting capture.");
+                return match capture(&mut channel) {
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        Ok(())
+                    }
+                    other => other,
+                };
+            }
+            Err(e) => eprintln!("Pairing failed: {e}"),
+        }
+    }
+}
+
+fn authenticate(
+    socket: TcpStream,
+    config: Arc<ServerConfig>,
+    token: &[u8],
+) -> io::Result<StreamOwned<ServerConnection, TcpStream>> {
+    socket.set_nodelay(true)?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let conn = ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut channel = StreamOwned::new(conn, socket);
+    let mut received = [0; 32];
+    channel.read_exact(&mut received)?;
+    if received != token {
+        return Err(io::Error::other("Invalid session code"));
+    }
+    Ok(channel)
+}
+
+/// The encoder emits an access unit delimiter (NAL type 9) before each frame.
+/// Keep partial delimiters across pipe reads and bound memory on invalid input.
+pub fn send_avc(mut source: impl Read, out: &mut dyn Write) -> io::Result<()> {
+    let mut buf = [0; 16384];
+    let mut frame = Vec::new();
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Capture ended",
+            ));
+        }
+        for &byte in &buf[..n] {
+            frame.push(byte);
+            if frame.len() > 4 * 1024 * 1024 {
+                return Err(io::Error::other("Missing AVC delimiter or oversized frame"));
+            }
+            if byte == 9 && frame.len() > 5 && frame.ends_with(&[0, 0, 1, 9]) {
+                let len = frame.len()
+                    - if frame.ends_with(&[0, 0, 0, 1, 9]) {
+                        5
+                    } else {
+                        4
+                    };
+                out.write_all(&(len as u32).to_be_bytes())?;
+                out.write_all(&frame[..len])?;
+                out.flush()?;
+                frame.drain(..len);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn separates_frames_across_reads() {
+        let mut input = vec![0, 0, 0, 1, 9, 16, 0, 0, 1, 5];
+        input.resize(16382, 42);
+        input.extend([0, 0, 0, 1, 9, 16, 0, 0, 1, 1, 0, 0, 1, 9]);
+        let mut result = Vec::new();
+        assert_eq!(
+            send_avc(&input[..], &mut result).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(&result[..4], &16382u32.to_be_bytes());
+        assert_eq!(&result[4..16386], &input[..16382]);
+        assert_eq!(&result[16386..16390], &10u32.to_be_bytes());
+        assert_eq!(&result[16390..], &input[16382..16392]);
+    }
+}

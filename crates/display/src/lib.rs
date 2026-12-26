@@ -7,6 +7,11 @@ pub trait Display {
     fn remove(&self) -> io::Result<()>;
 }
 
+/// A desktop that can supply an Annex B H.264 stream with access unit delimiters.
+pub trait VideoSource: Display {
+    fn capture(&self, consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>) -> io::Result<()>;
+}
+
 /// Repeated requests leave an already configured desktop untouched.
 pub fn set_active(display: &dyn Display, desired: bool) -> io::Result<()> {
     if display.is_active()? == desired {

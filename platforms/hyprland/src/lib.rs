@@ -52,6 +52,47 @@ impl Display for Hyprland {
     }
 }
 
+impl sidepixel_display::VideoSource for Hyprland {
+    /// Capture only our named output. Reap the recorder even on network errors.
+    fn capture(&self, consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>) -> io::Result<()> {
+        use std::process::Stdio;
+        if !self.is_active()? {
+            return Err(io::Error::other("Start the virtual display first"));
+        }
+        let mut child = Command::new("wf-recorder")
+            .args([
+                "-o",
+                OUTPUT,
+                "-D",
+                "-r",
+                "30",
+                "-c",
+                "h264_vaapi",
+                "-d",
+                "/dev/dri/renderD128",
+                "-p",
+                "bf=0",
+                "-p",
+                "g=30",
+                "-p",
+                "aud=1",
+                "-p",
+                "async_depth=1",
+                "-m",
+                "h264",
+                "-f",
+                "pipe:1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| io::Error::new(e.kind(), format!("Cannot start wf-recorder: {e}")))?;
+        let result = consume(&mut child.stdout.take().unwrap());
+        let _ = child.kill();
+        child.wait()?;
+        result
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
