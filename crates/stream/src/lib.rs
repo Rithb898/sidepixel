@@ -1,5 +1,14 @@
 //! One authenticated receiver per ephemeral TLS identity.
+mod avi;
 mod control;
+
+pub fn send_avc(source: sidepixel_display::AvcSource<'_>, out: &mut dyn Write) -> io::Result<()> {
+    use sidepixel_display::AvcSource;
+    match source {
+        AvcSource::AnnexB(reader) => send_annex_b(reader, out),
+        AvcSource::Avi(reader) => avi::send(reader, out),
+    }
+}
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use ring::{
     digest,
@@ -151,7 +160,7 @@ fn authenticate(
 
 /// The encoder emits an access unit delimiter (NAL type 9) before each frame.
 /// Keep partial delimiters across pipe reads and bound memory on invalid input.
-pub fn send_avc(mut source: impl Read, out: &mut dyn Write) -> io::Result<()> {
+fn send_annex_b(mut source: impl Read, out: &mut dyn Write) -> io::Result<()> {
     let mut buf = [0; 16384];
     let mut frame = Vec::new();
     loop {
@@ -247,7 +256,7 @@ mod tests {
         input.extend([0, 0, 0, 1, 9, 16, 0, 0, 1, 1, 0, 0, 1, 9]);
         let mut result = Vec::new();
         assert_eq!(
-            send_avc(&input[..], &mut result).unwrap_err().kind(),
+            send_annex_b(&input[..], &mut result).unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
         assert_eq!(&result[..4], &16382u32.to_be_bytes());

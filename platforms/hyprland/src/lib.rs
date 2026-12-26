@@ -4,7 +4,7 @@ pub use input::Controls;
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use sidepixel_display::Display;
+use sidepixel_display::{AvcSource, Display};
 use std::{io, os::fd::AsFd, os::unix::process::CommandExt, process::Command};
 
 // Let the transport check cancellation even if the compositor stalls.
@@ -74,7 +74,7 @@ impl sidepixel_display::VideoSource for Hyprland {
     fn capture(
         &self,
         fps: u8,
-        consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>,
+        consume: impl FnOnce(AvcSource<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
         use std::process::Stdio;
         if !self.is_active()? {
@@ -102,7 +102,7 @@ impl sidepixel_display::VideoSource for Hyprland {
                 "-p",
                 "async_depth=1",
                 "-m",
-                "h264",
+                if fps == 30 { "avi" } else { "h264" },
                 "-f",
                 "pipe:1",
             ])
@@ -112,7 +112,11 @@ impl sidepixel_display::VideoSource for Hyprland {
             .spawn()
             .map_err(|e| io::Error::new(e.kind(), format!("Cannot start wf-recorder: {e}")))?;
         let mut pipe = CapturePipe(child.stdout.take().unwrap());
-        let result = consume(&mut pipe);
+        let result = consume(if fps == 30 {
+            AvcSource::Avi(&mut pipe)
+        } else {
+            AvcSource::AnnexB(&mut pipe)
+        });
         // Give wf-recorder a chance to release its Wayland and VA-API buffers.
         let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGINT);
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);

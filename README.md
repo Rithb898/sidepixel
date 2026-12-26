@@ -87,7 +87,9 @@ notifications. Sidepixel reserves the output name `SIDEPIXEL-1`.
 | [apps/android](apps/android) | Pairing UI, certificate verification and MediaCodec playback |
 
 New desktop backends implement `Display` and `VideoSource`. The latter supplies
-Annex B H.264 with access unit delimiters and initial SPS/PPS. The CLI selects
+H.264 with initial SPS/PPS. At 30 fps the recorder uses a local AVI pipe
+so each frame has a known size and can be sent without waiting for the next
+frame. The 60 fps mode uses raw Annex B with access unit delimiters. The CLI selects
 the backend. Platform types stay out of the network protocol.
 
 The pairing code (SP4 for control, SP3 for video only) contains an IPv4 address, port, SHA-256 fingerprint of a fresh

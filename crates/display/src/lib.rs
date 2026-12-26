@@ -7,12 +7,17 @@ pub trait Display {
     fn remove(&self) -> io::Result<()>;
 }
 
-/// A desktop that can supply an Annex B H.264 stream with access unit delimiters.
+pub enum AvcSource<'a> {
+    AnnexB(&'a mut dyn io::Read),
+    Avi(&'a mut dyn io::Read),
+}
+
+/// A desktop that supplies H.264 with initial SPS/PPS.
 pub trait VideoSource: Display {
     fn capture(
         &self,
         fps: u8,
-        consume: impl FnOnce(&mut dyn io::Read) -> io::Result<()>,
+        consume: impl FnOnce(AvcSource<'_>) -> io::Result<()>,
     ) -> io::Result<()>;
 }
 
