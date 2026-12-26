@@ -1,6 +1,10 @@
 package dev.sidepixel
 
 import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.util.concurrent.ArrayBlockingQueue
+import kotlin.concurrent.thread
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -28,8 +32,10 @@ internal class Session(code: String) {
     private val fields = code.split(' ')
     private val socket = Socket()
 
+    val interactive = fields.first() == "SP2"
+
     init {
-        require(fields.size == 5 && fields[0] == "SP1")
+        require(fields.size == 5 && (interactive || fields[0] == "SP1"))
         val ip = fields[1].split('.')
         require(ip.size == 4 && ip.all { it.toIntOrNull() in 0..255 && it.length <= 3 })
         require(fields[2].toIntOrNull() in 1..65535)
@@ -37,7 +43,36 @@ internal class Session(code: String) {
         require(fields[4].matches(Regex("[0-9a-f]{32}")))
     }
 
-    fun close() = socket.close()
+    private val pending = ArrayBlockingQueue<ByteArray>(128)
+    @Volatile private var sender: Thread? = null
+
+    fun send(packet: ByteArray) {
+        // Never silently lose a release event or block the UI behind a stalled peer.
+        if (sender != null && !pending.offer(packet)) close()
+    }
+
+    fun close() {
+        sender?.interrupt()
+        sender = null
+        socket.close()
+    }
+
+    private fun startSender(output: DataOutputStream) {
+        sender = thread(name = "sidepixel-controls", start = false) {
+            try {
+                while (!socket.isClosed) {
+                    val packet = pending.take()
+                    output.writeShort(packet.size)
+                    output.write(packet)
+                    output.flush()
+                }
+            } catch (_: InterruptedException) {
+                // Session closed.
+            } catch (_: IOException) {
+                socket.close()
+            }
+        }.also { it.start() }
+    }
 
     fun receive(onFrame: (ByteArray) -> Unit) {
         val pin = fields[3].chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -51,6 +86,7 @@ internal class Session(code: String) {
             tls.startHandshake()
             tls.outputStream.write(fields[4].toByteArray())
             tls.outputStream.flush()
+            if (interactive) startSender(DataOutputStream(tls.outputStream.buffered()))
             val input = DataInputStream(tls.inputStream.buffered())
             while (!socket.isClosed) {
                 val size = input.readInt()

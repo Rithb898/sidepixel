@@ -1,10 +1,12 @@
 //! One authenticated receiver per ephemeral TLS identity.
+mod control;
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
 use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+use sidepixel_display::Input;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -19,6 +21,9 @@ fn hex(bytes: &[u8]) -> String {
 pub fn serve(
     ip: Ipv4Addr,
     show_text: bool,
+    interactive: bool,
+    cancelled: impl Fn() -> bool,
+    mut input: impl FnMut(Input) -> io::Result<()>,
     capture: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<()> {
     if ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
@@ -42,7 +47,11 @@ pub fn serve(
         .fill(&mut secret)
         .map_err(|_| io::Error::other("No secure randomness"))?;
     let token = hex(&secret);
-    let payload = format!("SP1 {ip} {} {pin} {token}", listener.local_addr()?.port());
+    let version = if interactive { "SP2" } else { "SP1" };
+    let payload = format!(
+        "{version} {ip} {} {pin} {token}",
+        listener.local_addr()?.port()
+    );
     if show_text {
         println!("{payload}");
     }
@@ -54,13 +63,30 @@ pub fn serve(
             .light_color(Dense1x2::Dark)
             .build()
     );
+    listener.set_nonblocking(true)?;
     loop {
-        let (socket, _) = listener.accept()?;
+        if cancelled() {
+            return Ok(());
+        }
+        let (socket, _) = match listener.accept() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            other => other?,
+        };
+        socket.set_nonblocking(false)?;
         match authenticate(socket, config.clone(), token.as_bytes()) {
-            Ok(mut channel) => {
+            Ok(channel) => {
                 drop(listener);
                 println!("Phone paired. Starting capture.");
-                return match capture(&mut channel) {
+                let mut duplex = Duplex {
+                    channel,
+                    decoder: control::Decoder::default(),
+                    input: &mut input,
+                    cancelled: &cancelled,
+                };
+                return match capture(&mut duplex) {
                     Err(e)
                         if matches!(
                             e.kind(),
@@ -129,6 +155,41 @@ pub fn send_avc(mut source: impl Read, out: &mut dyn Write) -> io::Result<()> {
     }
 }
 
+// Drain a bounded amount of authenticated input at each video frame boundary.
+// The TLS connection has one owner, so writes and reads share session state.
+struct Duplex<'a> {
+    channel: StreamOwned<ServerConnection, TcpStream>,
+    decoder: control::Decoder,
+    input: &'a mut dyn FnMut(Input) -> io::Result<()>,
+    cancelled: &'a dyn Fn() -> bool,
+}
+impl Write for Duplex<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.channel.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if (self.cancelled)() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let stream = &mut self.channel;
+        stream.flush()?;
+        // One touch sequence can produce several TLS records per video frame.
+        // Drain the current burst without waiting for more input.
+        let mut buf = [0u8; 8192];
+        let mut used = 0;
+        stream.sock.set_nonblocking(true)?;
+        while used < buf.len() {
+            match stream.read(&mut buf[used..]) {
+                Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
+                Ok(n) => used += n,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+        stream.sock.set_nonblocking(false)?;
+        self.decoder.feed(&buf[..used], &mut self.input)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

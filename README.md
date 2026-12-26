@@ -2,12 +2,12 @@
 
 Use an Android phone as a wireless extra display for a Hyprland desktop.
 Drag a window to the virtual screen with your desktop mouse. The native
-Kotlin app shows that screen in landscape. This prototype is view-only.
+Kotlin app shows that screen in landscape. You can use touch or trackpad mode to control the desktop.
 
 ## Connect
 
 Use a trusted LAN where the phone can reach the computer. The desktop needs
-Rust, CMake, a C compiler, Hyprland, `hyprctl`, and `wf-recorder` (tested with
+Rust, CMake, a C compiler, Hyprland, `hyprctl`, `wtype` for typing, and `wf-recorder` (tested with
 0.6.0). Capture uses H.264 VA-API on `/dev/dri/renderD128` with a 1080p
 virtual display and a 30 fps target. There is no software fallback yet.
 
@@ -21,25 +21,39 @@ virtual display and a 30 fps target. There is no software fallback yet.
    # apps/android/build/outputs/apk/debug/Sidepixel-debug.apk
    ```
 
-2. From the repository root, create the display and start a single session.
-   Substitute your computer's LAN IPv4 address for the example.
+2. Install the CLI once with `cargo install --locked --path apps/cli`. Start a session from any terminal.
 
    ```sh
-   cargo run -- start
-   cargo run -- stream 192.168.0.42
+   sidepixel start
    ```
 
-3. Open Sidepixel, tap **Scan QR code**, and grant camera access. Keep the
-   terminal large enough to show the whole square. For manual pairing, append
-   `--text` to the stream command and paste the entire line starting with
-   `SP1` into **Enter pairing text**. Keep both forms private.
-4. Use Android Back to disconnect. Run the stream command again to reconnect.
-   Ctrl+C also ends the server. The virtual display stays active until removed.
+3. Open Sidepixel on Android and tap **Scan QR code**. Grant camera access.
+   For manual pairing, run `sidepixel start --text` and paste the entire
+   pairing line into **Enter pairing text**. Keep both forms private.
+4. Android Back or Ctrl+C ends the session and removes a display created
+   by that session. Run `sidepixel stop` to explicitly remove the virtual
+   display, including one created earlier with `sidepixel display`.
 
-   ```sh
-   cargo run -- status
-   cargo run -- stop
-   ```
+**Input is enabled by default.** Anyone who pairs can move your desktop
+pointer across monitors and type into the focused window. For video only,
+use `sidepixel start --view-only`. Older Android builds require this option.
+
+### Phone controls
+
+- **Touch** positions the pointer on the virtual monitor. Tap to click.
+- Tap **Touch** to switch to **Pad** for relative mouse movement.
+- Hold until the phone vibrates, then drag. Lift to release.
+- Scroll vertically with two fingers. **Right** clicks at the current pointer.
+- **Keys** opens a text box. **Send** types the text into the focused
+  application. The special keys send any pending text before the key.
+
+### Advanced usage
+
+If a VPN or multiple routes select the wrong address, specify the computer's
+LAN address, for example `sidepixel start 192.168.0.42`. Use `sidepixel status`
+to check the virtual display. To keep the output between sessions, create it
+with `sidepixel display` before starting. The legacy `sidepixel stream LAN_IP`
+command streams an existing display in view-only mode.
 
 The server binds only the chosen address on a dynamic TCP port. Client
 isolation and host firewalls can prevent connections. No cloud account
@@ -62,11 +76,13 @@ New desktop backends implement `Display` and `VideoSource`. The latter supplies
 Annex B H.264 with access unit delimiters and initial SPS/PPS. The CLI selects
 the backend. Platform types stay out of the network protocol.
 
-The SP1 code contains an IPv4 address, port, SHA-256 fingerprint of a fresh
+The pairing code (SP2 for control, SP1 for video only) contains an IPv4 address, port, SHA-256 fingerprint of a fresh
 TLS certificate, and a random 128-bit token. The receiver verifies the
 certificate before sending the 32 ASCII hex token bytes. Capture starts
 after authentication. Each frame has a four-byte big-endian length followed
-by one AVC access unit (up to 4 MiB). Audio and remote input are pending.
+by one AVC access unit (up to 4 MiB). SP2 input
+packets travel back over the same TLS connection with a two-byte big-endian
+length, an opcode and up to 4096 payload bytes. Audio is pending.
 
 ## Checks
 

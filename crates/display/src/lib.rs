@@ -71,3 +71,14 @@ mod tests {
         assert!(set_active(&display, true).is_err());
     }
 }
+
+#[derive(Debug, PartialEq)]
+pub enum Input {
+    Point(u16, u16),
+    Move(i16, i16),
+    Button(bool),
+    Right,
+    Scroll(i16),
+    Text(String),
+    Key(&'static str),
+}

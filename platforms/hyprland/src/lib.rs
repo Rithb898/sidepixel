@@ -1,4 +1,6 @@
 //! All Hyprland process calls and wire formats stay here.
+mod input;
+pub use input::Controls;
 use sidepixel_display::Display;
 use std::{io, process::Command};
 

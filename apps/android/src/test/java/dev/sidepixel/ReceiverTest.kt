@@ -19,10 +19,21 @@ class ReceiverTest {
 
     @Test fun validatesPairingBeforeConnecting() {
         val valid = "SP1 192.168.1.2 4000 " + "a".repeat(64) + " " + "b".repeat(32)
-        Session(valid).close()
-        for (bad in listOf(valid.dropLast(1), valid.replace("SP1", "SP2"),
+        Session(valid).also { assertFalse(it.interactive) }.close()
+        Session(valid.replace("SP1", "SP2")).also { assertTrue(it.interactive) }.close()
+        for (bad in listOf(valid.dropLast(1), valid.replace("SP1", "SP3"),
             valid.replace("4000", "65536"), valid.replace("192", "500"))) {
             assertThrows(IllegalArgumentException::class.java) { Session(bad) }
         }
+    }
+
+    @Test fun mapsTouchToUnsignedWireCoordinates() {
+        assertArrayEquals(byteArrayOf(1, -128, 0, -1, -1), Packet.point(0.5f, 1f))
+        assertArrayEquals(byteArrayOf(2, -1, -2, 0, 3), Packet.move(-2, 3))
+    }
+
+    @Test fun encodesKeyboardAsUtf8() {
+        assertArrayEquals(byteArrayOf(7, -61, -87), Packet.text("é"))
+        assertArrayEquals(byteArrayOf(8, 1), Packet.key(1))
     }
 }

@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
         }
         val progress = ProgressBar(this)
         root.addView(progress, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
+        val controls = RemoteControls(this, root, screen, session::send)
         screen.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 thread(name = "sidepixel-video") {
@@ -111,7 +112,10 @@ class MainActivity : ComponentActivity() {
                                 player.play(it)
                                 if (first) {
                                     first = false
-                                    runOnUiThread { progress.visibility = View.GONE }
+                                    runOnUiThread {
+                                        progress.visibility = View.GONE
+                                        if (session.interactive) controls.enable()
+                                    }
                                 }
                             }
                         }
